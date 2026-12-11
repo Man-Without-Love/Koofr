@@ -155,13 +155,17 @@ def send_summary_notification(
         print(f"Ошибка отправки отчёта: {e}")
 
 
-def parse_content(text):
+def parse_content(text, forced_url=None, index=0):
     text = re.sub('<[^<]+?>', '', text).replace('\r', '').strip()
 
-    url_match = re.search(r'https?://[^\s]+', text)
-    if not url_match:
-        return None, None, None, None
-    url = url_match.group(0).strip()
+    if forced_url:
+        url = forced_url.strip()
+        url_match = re.search(re.escape(url), text)
+    else:
+        url_match = re.search(r'https?://[^\s]+', text)
+        if not url_match:
+            return None, None, None, None
+        url = url_match.group(0).strip()
 
     login_match = re.search(r'Login:\s*(\S+)', text)
     pass_match = re.search(r'Pass:\s*(\S+)', text)
@@ -204,7 +208,7 @@ def parse_content(text):
             title = clean_name(movie_match.group(1).strip())
             default_filename = f"{title}{final_ext}"
         else:
-            after_url = text[url_match.end():].strip()
+            after_url = text[url_match.end():].strip() if url_match else ""
             after_url_clean = re.sub(r'(Login|Pass|Папка|Путь|Название|Расширение):\s*[^\n]+', '', after_url, flags=re.IGNORECASE).strip()
             if after_url_clean:
                 first_line = after_url_clean.split('\n')[0].strip()
@@ -213,7 +217,10 @@ def parse_content(text):
                 default_filename = f"{clean_name(orig_name)}{final_ext}" if orig_name else f"unnamed{final_ext}"
 
     # Итоговое имя файла
-    final_filename = f"{clean_name(c_name)}{final_ext}" if c_name else (default_filename if default_filename else f"unnamed{final_ext}")
+    base_filename = clean_name(c_name) if c_name else (os.path.splitext(default_filename)[0] if default_filename else "unnamed")
+    if index > 0:
+        base_filename = f"{base_filename}_{index + 1}"
+    final_filename = f"{base_filename}{final_ext}"
 
     # Обработка Пути и Папки
     if c_path or c_folder:
@@ -276,6 +283,7 @@ def main():
     print(f"--- Старт сессии: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} ---")
 
     tasks = []
+    uid_task_counts = {}
 
     # Шаг 1: Быстро собираем все непрочитанные письма и сразу закрываем IMAP
     try:
@@ -290,15 +298,24 @@ def main():
 
             for msg in messages:
                 content = msg.text or msg.html or ""
-                f_url, f_path, f_login, f_pass = parse_content(content)
-                if f_url and f_path:
-                    tasks.append({
-                        "uid": msg.uid,
-                        "url": f_url,
-                        "path": f_path,
-                        "login": f_login,
-                        "pass": f_pass,
-                    })
+                clean_text = re.sub('<[^<]+?>', '', content).replace('\r', '').strip()
+                urls = re.findall(r'https?://[^\s]+', clean_text)
+                if not urls:
+                    continue
+
+                uid_task_counts[msg.uid] = len(urls)
+                for idx, single_url in enumerate(urls):
+                    f_url, f_path, f_login, f_pass = parse_content(content, forced_url=single_url, index=idx)
+                    if f_url and f_path:
+                        tasks.append({
+                            "uid": msg.uid,
+                            "url": f_url,
+                            "path": f_path,
+                            "login": f_login,
+                            "pass": f_pass,
+                        })
+                    else:
+                        uid_task_counts[msg.uid] -= 1
     except Exception as e:
         print(f"Ошибка чтения почты: {e}")
         return
@@ -308,6 +325,7 @@ def main():
     postponed = []
     no_space = []
     errors = []
+    uid_success_counts = {}
 
     # Шаг 2: Последовательно скачиваем файлы в пределах 10-минутного окна
     for idx, task in enumerate(tasks):
@@ -338,7 +356,10 @@ def main():
             if success:
                 size = get_file_size_mb(task["path"])
                 downloaded.append(f"{task['path']} ({size} MB)")
-                mark_email_as_seen(task["uid"])
+                uid = task["uid"]
+                uid_success_counts[uid] = uid_success_counts.get(uid, 0) + 1
+                if uid_success_counts[uid] >= uid_task_counts.get(uid, 1):
+                    mark_email_as_seen(uid)
             else:
                 print(f"Не удалось загрузить файл из письма UID:{task['uid']}")
                 errors.append(f"{task['path']} ({err_reason})")
@@ -363,4 +384,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-    
