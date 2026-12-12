@@ -98,7 +98,8 @@ def mark_email_as_seen(uid):
     """Отдельное подключение для безопасной пометки письма как прочитанного"""
     try:
         with MailBox(CONFIG["imap_server"]).login(CONFIG["email_user"], CONFIG["email_pass"]) as mailbox:
-            mailbox.flag(uid, ['SEEN'], True)
+            mailbox.flag(uid, '\\Seen', True)
+        print(f"Письмо UID:{uid} помечено прочитанным.")
     except Exception as e:
         print(f"Не удалось пометить письмо {uid} прочитанным: {e}")
 
@@ -119,15 +120,15 @@ def send_summary_notification(
     remaining_unread_count,
 ):
     body_lines = [
-        f"Было обнаружено {total_found} ссылок на скачивание:",
+        f"Было обнаружено {total_found} штук ссылок на скачивание:",
         format_list(all_paths),
-        f"Из них было скачано {len(downloaded)} файлов:",
+        f"Из них было скачано {len(downloaded)} штук файлов:",
         format_list(downloaded),
-        f"{len(postponed)} ссылок были перенесены на следующий запуск скрипта:",
+        f"{len(postponed)} штук ссылок были перенесены на следующий запуск скрипта:",
         format_list(postponed),
-        f"{len(no_space)} ссылок не удалось скачать из-за нехватки места:",
+        f"{len(no_space)} штук ссылок не удалось скачать из-за нехватки места:",
         format_list(no_space),
-        f"Не удалось скачать {len(errors)} ссылок:",
+        f"Не удалось скачать {len(errors)} штук ссылок:",
         format_list(errors),
     ]
 
@@ -142,7 +143,7 @@ def send_summary_notification(
 
     body = "\n".join(body_lines)
     msg = MIMEText(body, _charset="utf-8")
-    msg["Subject"] = "Скачивание в koofr."
+    msg["Subject"] = "Отчёт о работе скрипта Koofr"
     msg["From"] = CONFIG["email_user"]
     msg["To"] = CONFIG["target_notification"]
 
@@ -384,4 +385,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-        
