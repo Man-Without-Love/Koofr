@@ -272,7 +272,7 @@ def get_remaining_unread_count():
     """Проверяет, осталось ли непрочитанных писем от отправителя после обработки."""
     try:
         with MailBox(CONFIG["imap_server"]).login(CONFIG["email_user"], CONFIG["email_pass"]) as mailbox:
-            return len(list(mailbox.fetch(AND(from_=CONFIG["sender_filter"], seen=False))))
+            return len(list(mailbox.fetch(AND(from_=CONFIG["sender_filter"], seen=False), mark_seen=False)))
     except Exception as e:
         print(f"Не удалось проверить остаток непрочитанных писем: {e}")
         return -1
@@ -288,7 +288,7 @@ def main():
     # Шаг 1: Быстро собираем все непрочитанные письма и сразу закрываем IMAP
     try:
         with MailBox(CONFIG["imap_server"]).login(CONFIG["email_user"], CONFIG["email_pass"]) as mailbox:
-            messages = list(mailbox.fetch(AND(from_=CONFIG["sender_filter"], seen=False)))
+            messages = list(mailbox.fetch(AND(from_=CONFIG["sender_filter"], seen=False), mark_seen=False))
 
             if not messages:
                 print("Новых заданий в почте нет.")
@@ -384,3 +384,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+        
