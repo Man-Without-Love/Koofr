@@ -120,15 +120,15 @@ def send_summary_notification(
     remaining_unread_count,
 ):
     body_lines = [
-        f"Было обнаружено {total_found} штук ссылок на скачивание:",
+        "Обнаружено следующие ссылки на скачивание:",
         format_list(all_paths),
-        f"Из них было скачано {len(downloaded)} штук файлов:",
+        "Из них были скачаны следующие:",
         format_list(downloaded),
-        f"{len(postponed)} штук ссылок были перенесены на следующий запуск скрипта:",
+        "Следующие ссылки были перенесены на следующий запуск скрипта:",
         format_list(postponed),
-        f"{len(no_space)} штук ссылок не удалось скачать из-за нехватки места:",
+        "Следующие ссылки не удалось скачать из-за нехватки места:",
         format_list(no_space),
-        f"Не удалось скачать {len(errors)} штук ссылок:",
+        "Следующие ссылки не удалось скачать из-за ошибок:",
         format_list(errors),
     ]
 
@@ -156,17 +156,13 @@ def send_summary_notification(
         print(f"Ошибка отправки отчёта: {e}")
 
 
-def parse_content(text, forced_url=None, index=0):
+def parse_content(text):
     text = re.sub('<[^<]+?>', '', text).replace('\r', '').strip()
 
-    if forced_url:
-        url = forced_url.strip()
-        url_match = re.search(re.escape(url), text)
-    else:
-        url_match = re.search(r'https?://[^\s]+', text)
-        if not url_match:
-            return None, None, None, None
-        url = url_match.group(0).strip()
+    url_match = re.search(r'https?://[^\s]+', text)
+    if not url_match:
+        return None, None, None, None
+    url = url_match.group(0).strip()
 
     login_match = re.search(r'Login:\s*(\S+)', text)
     pass_match = re.search(r'Pass:\s*(\S+)', text)
@@ -219,8 +215,6 @@ def parse_content(text, forced_url=None, index=0):
 
     # Итоговое имя файла
     base_filename = clean_name(c_name) if c_name else (os.path.splitext(default_filename)[0] if default_filename else "unnamed")
-    if index > 0:
-        base_filename = f"{base_filename}_{index + 1}"
     final_filename = f"{base_filename}{final_ext}"
 
     # Обработка Пути и Папки
@@ -284,9 +278,8 @@ def main():
     print(f"--- Старт сессии: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} ---")
 
     tasks = []
-    uid_task_counts = {}
 
-    # Шаг 1: Быстро собираем все непрочитанные письма и сразу закрываем IMAP
+    # Шаг 1: Быстро собираем все непрочитанные письма (1 письмо = 1 ссылка) и сразу закрываем IMAP
     try:
         with MailBox(CONFIG["imap_server"]).login(CONFIG["email_user"], CONFIG["email_pass"]) as mailbox:
             messages = list(mailbox.fetch(AND(from_=CONFIG["sender_filter"], seen=False), mark_seen=False))
@@ -299,24 +292,15 @@ def main():
 
             for msg in messages:
                 content = msg.text or msg.html or ""
-                clean_text = re.sub('<[^<]+?>', '', content).replace('\r', '').strip()
-                urls = re.findall(r'https?://[^\s]+', clean_text)
-                if not urls:
-                    continue
-
-                uid_task_counts[msg.uid] = len(urls)
-                for idx, single_url in enumerate(urls):
-                    f_url, f_path, f_login, f_pass = parse_content(content, forced_url=single_url, index=idx)
-                    if f_url and f_path:
-                        tasks.append({
-                            "uid": msg.uid,
-                            "url": f_url,
-                            "path": f_path,
-                            "login": f_login,
-                            "pass": f_pass,
-                        })
-                    else:
-                        uid_task_counts[msg.uid] -= 1
+                f_url, f_path, f_login, f_pass = parse_content(content)
+                if f_url and f_path:
+                    tasks.append({
+                        "uid": msg.uid,
+                        "url": f_url,
+                        "path": f_path,
+                        "login": f_login,
+                        "pass": f_pass,
+                    })
     except Exception as e:
         print(f"Ошибка чтения почты: {e}")
         return
@@ -326,7 +310,6 @@ def main():
     postponed = []
     no_space = []
     errors = []
-    uid_success_counts = {}
 
     # Шаг 2: Последовательно скачиваем файлы в пределах 10-минутного окна
     for idx, task in enumerate(tasks):
@@ -357,16 +340,15 @@ def main():
             if success:
                 size = get_file_size_mb(task["path"])
                 downloaded.append(f"{task['path']} ({size} MB)")
-                uid = task["uid"]
-                uid_success_counts[uid] = uid_success_counts.get(uid, 0) + 1
-                if uid_success_counts[uid] >= uid_task_counts.get(uid, 1):
-                    mark_email_as_seen(uid)
+                mark_email_as_seen(task["uid"])
             else:
                 print(f"Не удалось загрузить файл из письма UID:{task['uid']}")
                 errors.append(f"{task['path']} ({err_reason})")
+                mark_email_as_seen(task["uid"])
         except Exception as err:
             print(f"Сбой при обработке задания {task['path']}: {err}")
             errors.append(f"{task['path']} ({err})")
+            mark_email_as_seen(task["uid"])
 
     remaining_unread = get_remaining_unread_count()
 
